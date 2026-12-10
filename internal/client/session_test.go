@@ -12,6 +12,7 @@ import (
 
 	"github.com/mohidhameed/mcpcheck/internal/fakemcp"
 	"github.com/mohidhameed/mcpcheck/internal/jsonrpc"
+	"github.com/mohidhameed/mcpcheck/internal/lint"
 )
 
 func connect(t *testing.T, serve func(r io.Reader, w io.Writer)) *jsonrpc.Conn {
@@ -171,12 +172,87 @@ func TestRunKeepsOrderAcrossManyPages(t *testing.T) {
 	}
 }
 
-func TestRunStopsWhenServerNeverEndsPagination(t *testing.T) {
-	conn := serveTools(t, func(string) string { return `{"tools":[],"nextCursor":"again"}` })
+func TestRunStopsAtPageCap(t *testing.T) {
+	requests := 0
+	conn := serveTools(t, func(string) string {
+		requests++
+		return fmt.Sprintf(`{"tools":[],"nextCursor":"c%d"}`, requests)
+	})
 	_, err := Run(context.Background(), conn, 5*time.Second)
 	var stepErr *StepError
 	if !errors.As(err, &stepErr) || stepErr.Step != StepToolsList {
 		t.Fatalf("err = %v, want StepError at tools/list", err)
+	}
+	if requests != maxToolPages {
+		t.Errorf("tools/list requests = %d, want %d", requests, maxToolPages)
+	}
+}
+
+func TestRunReportsRepeatingCursor(t *testing.T) {
+	conn := serveTools(t, func(string) string {
+		return `{"tools":[{"name":"a"}],"nextCursor":"again"}`
+	})
+	session, err := Run(context.Background(), conn, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// First page, then the page for "again", whose reply repeats "again".
+	if len(session.Tools) != 2 {
+		t.Errorf("tools = %d, want 2", len(session.Tools))
+	}
+	assertLoopFinding(t, "same cursor again", session)
+}
+
+func TestRunReportsCursorCycleAcrossPages(t *testing.T) {
+	next := map[string]string{"": "a", "a": "b", "b": "a"}
+	conn := serveTools(t, func(cursor string) string {
+		return fmt.Sprintf(`{"tools":[{"name":"t-%s"}],"nextCursor":%q}`, cursor, next[cursor])
+	})
+	session, err := Run(context.Background(), conn, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(session.Tools) != 3 {
+		t.Errorf("tools = %d, want 3 (pages for \"\", a, b)", len(session.Tools))
+	}
+	assertLoopFinding(t, "cycle", session)
+}
+
+func assertLoopFinding(t *testing.T, label string, session *Session) {
+	t.Helper()
+	if len(session.Findings) != 1 {
+		t.Fatalf("%s: findings = %+v, want one", label, session.Findings)
+	}
+	got := session.Findings[0]
+	if got.Level != lint.LevelError || got.Rule != "pagination-loop" || got.Tool != "-" {
+		t.Errorf("%s: finding = %+v", label, got)
+	}
+}
+
+func TestRunPagedServerCollectsAllTools(t *testing.T) {
+	session, err := Run(context.Background(), connectFake(t, fakemcp.ModePaged), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tool := range session.Tools {
+		names = append(names, tool.Name)
+	}
+	if fmt.Sprint(names) != "[echo add search now reverse]" {
+		t.Errorf("tools = %v", names)
+	}
+	if len(session.Findings) != 0 {
+		t.Errorf("findings = %+v, want none", session.Findings)
+	}
+}
+
+func TestRunGoodServerHasNoProtocolFindings(t *testing.T) {
+	session, err := Run(context.Background(), connectFake(t, fakemcp.ModeGood), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(session.Findings) != 0 {
+		t.Errorf("findings = %+v", session.Findings)
 	}
 }
 

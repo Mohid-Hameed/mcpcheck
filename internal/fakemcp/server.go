@@ -25,6 +25,12 @@ const (
 	ModeHang = "hang"
 	// ModeCrash stops serving right after answering initialize.
 	ModeCrash = "crash"
+	// ModePaged lists five tools over three tools/list pages, linked by
+	// nextCursor.
+	ModePaged = "paged"
+	// ModeNoisy prints a non-JSON banner line to stdout before answering
+	// initialize, then behaves like good.
+	ModeNoisy = "noisy"
 )
 
 // ErrCrashed is returned by Serve in crash mode so a wrapping process can exit
@@ -36,6 +42,9 @@ const protocolVersion = "2025-06-18"
 type request struct {
 	ID     json.RawMessage `json:"id"`
 	Method string          `json:"method"`
+	Params struct {
+		Cursor string `json:"cursor"`
+	} `json:"params"`
 }
 
 type reply struct {
@@ -124,6 +133,56 @@ var badTools = []map[string]any{
 	},
 }
 
+// pagedTools splits into pages of 2, 2 and 1 tools.
+var pagedTools = []map[string]any{
+	tools[0],
+	tools[1],
+	tools[2],
+	{
+		"name":        "now",
+		"description": "Return the current time.",
+		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+	},
+	{
+		"name":        "reverse",
+		"description": "Reverse the given text.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"text": map[string]any{"type": "string", "description": "Text to reverse."},
+			},
+			"required": []string{"text"},
+		},
+	},
+}
+
+// pagedCursors maps the cursor a client sends to the page it asks for. The
+// empty cursor is the first page.
+var pagedCursors = []string{"", "page-2", "page-3"}
+
+const pagedSize = 2
+
+// listResult builds the tools/list result for cursor. Only paged mode splits
+// the list; an unknown cursor yields an RPC error.
+func listResult(mode, cursor string) (map[string]any, *replyError) {
+	if mode != ModePaged {
+		return map[string]any{"tools": toolsFor(mode)}, nil
+	}
+	for page, known := range pagedCursors {
+		if cursor != known {
+			continue
+		}
+		start := page * pagedSize
+		end := min(start+pagedSize, len(pagedTools))
+		result := map[string]any{"tools": pagedTools[start:end]}
+		if page+1 < len(pagedCursors) {
+			result["nextCursor"] = pagedCursors[page+1]
+		}
+		return result, nil
+	}
+	return nil, &replyError{Code: -32602, Message: "invalid cursor: " + cursor}
+}
+
 func toolsFor(mode string) []map[string]any {
 	switch mode {
 	case ModeWarn:
@@ -140,9 +199,9 @@ func toolsFor(mode string) []map[string]any {
 // unknown mode or an I/O failure.
 func Serve(mode string, r io.Reader, w io.Writer) error {
 	switch mode {
-	case ModeGood, ModeWarn, ModeBad, ModeHang, ModeCrash:
+	case ModeGood, ModeWarn, ModeBad, ModeHang, ModeCrash, ModePaged, ModeNoisy:
 	default:
-		return fmt.Errorf("fakemcp: unknown mode %q (want good, warn, bad, hang or crash)", mode)
+		return fmt.Errorf("fakemcp: unknown mode %q (want good, warn, bad, hang, crash, paged or noisy)", mode)
 	}
 
 	// bufio.Reader rather than Scanner so long request lines are not rejected.
@@ -175,6 +234,11 @@ func respond(mode string, line []byte, w io.Writer) error {
 
 	switch req.Method {
 	case "initialize":
+		if mode == ModeNoisy {
+			if _, err := io.WriteString(w, "starting fakemcp...\n"); err != nil {
+				return fmt.Errorf("fakemcp: write: %w", err)
+			}
+		}
 		err := writeReply(w, reply{ID: req.ID, Result: map[string]any{
 			"protocolVersion": protocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
@@ -188,7 +252,11 @@ func respond(mode string, line []byte, w io.Writer) error {
 		if mode == ModeHang {
 			return nil
 		}
-		return writeReply(w, reply{ID: req.ID, Result: map[string]any{"tools": toolsFor(mode)}})
+		result, rpcErr := listResult(mode, req.Params.Cursor)
+		if rpcErr != nil {
+			return writeReply(w, reply{ID: req.ID, Error: rpcErr})
+		}
+		return writeReply(w, reply{ID: req.ID, Result: result})
 	default:
 		return writeReply(w, reply{ID: req.ID, Error: &replyError{Code: -32601, Message: "method not found: " + req.Method}})
 	}

@@ -17,8 +17,10 @@ import (
 var ErrClosed = errors.New("jsonrpc: connection closed")
 
 // maxRecordedLine caps how much of each skipped line is kept, so a server that
-// dumps large non-JSON output cannot grow the record without bound.
-const maxRecordedLine = 256
+// dumps large non-JSON output cannot grow the record without bound. It is
+// 80 characters (the longest excerpt reports show) at up to 4 bytes each, so
+// multi-byte text still yields a full excerpt.
+const maxRecordedLine = 80 * 4
 
 // RPCError is the error object of a JSON-RPC error response.
 type RPCError struct {
@@ -53,6 +55,7 @@ type Conn struct {
 	nextID  int64
 	pending map[int64]chan response
 	skipped []string
+	unknown []string
 	readErr error
 
 	done chan struct{}
@@ -124,6 +127,15 @@ func (c *Conn) Skipped() []string {
 	return append([]string(nil), c.skipped...)
 }
 
+// UnknownIDs returns the ids of responses that did not match any request sent
+// on this connection. A null id, used by servers to answer unparseable input,
+// is not counted.
+func (c *Conn) UnknownIDs() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.unknown...)
+}
+
 func (c *Conn) write(frame any) error {
 	line, err := json.Marshal(frame)
 	if err != nil {
@@ -185,14 +197,25 @@ func (c *Conn) dispatch(line []byte) {
 	if msg.Method != "" || len(msg.ID) == 0 {
 		return
 	}
+	if string(msg.ID) == "null" {
+		return
+	}
 	var id int64
 	if err := json.Unmarshal(msg.ID, &id); err != nil {
+		c.recordUnknownID(msg.ID)
 		return
 	}
 
 	c.mu.Lock()
 	replies, ok := c.pending[id]
+	sent := id >= 1 && id <= c.nextID
 	c.mu.Unlock()
+	if !sent {
+		c.recordUnknownID(msg.ID)
+		return
+	}
+	// A reply to a request that already finished is a duplicate, not a
+	// mismatch: its id was sent.
 	if !ok {
 		return
 	}
@@ -201,6 +224,12 @@ func (c *Conn) dispatch(line []byte) {
 		return
 	}
 	replies <- response{result: msg.Result}
+}
+
+func (c *Conn) recordUnknownID(raw json.RawMessage) {
+	c.mu.Lock()
+	c.unknown = append(c.unknown, string(raw))
+	c.mu.Unlock()
 }
 
 func (c *Conn) recordSkipped(line []byte) {

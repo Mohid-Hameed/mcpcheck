@@ -173,7 +173,7 @@ func checkResult(ctx context.Context, conn *jsonrpc.Conn, timeout time.Duration,
 			ProtocolVersion: session.ProtocolVersion,
 		},
 		Tools:    names,
-		Findings: lint.Check(tools),
+		Findings: append(session.Findings, lint.Check(tools)...),
 	}
 }
 

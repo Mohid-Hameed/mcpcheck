@@ -58,6 +58,17 @@ func TestRunHangTimesOutAtToolsList(t *testing.T) {
 	}
 }
 
+func TestRunNoisyServerReportsStdoutNoiseWarning(t *testing.T) {
+	code, stdout, stderr := runWithServer(t, "noisy")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	want := "warning stdout-noise -: server wrote non-JSON to stdout: \"starting fakemcp...\"\n"
+	if !strings.Contains(stdout, want) || !strings.HasSuffix(stdout, "0 errors, 1 warnings\n") {
+		t.Errorf("stdout = %q, want it to contain %q", stdout, want)
+	}
+}
+
 func TestRunCrashFailsAtToolsList(t *testing.T) {
 	code, _, stderr := runWithServer(t, "crash", "--timeout", "5s")
 	if code != 2 {

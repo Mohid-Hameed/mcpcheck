@@ -39,6 +39,25 @@ func callWithTimeout(t *testing.T, conn *jsonrpc.Conn, method string) (json.RawM
 	return conn.Call(ctx, method, nil)
 }
 
+func TestNoisyModePrintsBannerThenCompletesHandshake(t *testing.T) {
+	conn, _ := start(t, ModeNoisy)
+
+	if _, err := callWithTimeout(t, conn, "initialize"); err != nil {
+		t.Fatal(err)
+	}
+	if got := conn.Skipped(); len(got) != 1 || got[0] != "starting fakemcp..." {
+		t.Errorf("Skipped() = %q, want the banner once", got)
+	}
+	raw, err := callWithTimeout(t, conn, "tools/list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct{ Tools []struct{ Name string } }
+	if err := json.Unmarshal(raw, &list); err != nil || len(list.Tools) != 3 {
+		t.Errorf("tools = %s, err %v", raw, err)
+	}
+}
+
 func TestGoodModeHandshakeAndTools(t *testing.T) {
 	conn, _ := start(t, ModeGood)
 
@@ -146,5 +165,55 @@ func TestServeReturnsNilWhenInputEnds(t *testing.T) {
 func TestServeRejectsUnknownMode(t *testing.T) {
 	if err := Serve("bogus", io.LimitReader(nil, 0), io.Discard); err == nil {
 		t.Fatal("expected error for unknown mode")
+	}
+}
+
+func TestPagedModeSplitsFiveToolsOverThreePages(t *testing.T) {
+	conn, _ := start(t, ModePaged)
+	if _, err := callWithTimeout(t, conn, "initialize"); err != nil {
+		t.Fatal(err)
+	}
+
+	var counts []int
+	var total int
+	cursor := ""
+	for range 5 {
+		var params any
+		if cursor != "" {
+			params = map[string]string{"cursor": cursor}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		raw, err := conn.Call(ctx, "tools/list", params)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var page struct {
+			Tools      []json.RawMessage `json:"tools"`
+			NextCursor string            `json:"nextCursor"`
+		}
+		if err := json.Unmarshal(raw, &page); err != nil {
+			t.Fatal(err)
+		}
+		counts = append(counts, len(page.Tools))
+		total += len(page.Tools)
+		if page.NextCursor == "" {
+			break
+		}
+		cursor = page.NextCursor
+	}
+	if total != 5 || len(counts) != 3 {
+		t.Errorf("page sizes = %v, want 3 pages totalling 5 tools", counts)
+	}
+}
+
+func TestPagedModeRejectsUnknownCursor(t *testing.T) {
+	conn, _ := start(t, ModePaged)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := conn.Call(ctx, "tools/list", map[string]string{"cursor": "bogus"})
+	var rpcErr *jsonrpc.RPCError
+	if !errors.As(err, &rpcErr) || rpcErr.Code != -32602 {
+		t.Fatalf("err = %v, want RPC error -32602", err)
 	}
 }
