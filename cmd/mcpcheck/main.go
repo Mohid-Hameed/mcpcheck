@@ -24,6 +24,9 @@ commands:
   run [--timeout 10s] [--format text|json] -- <cmd> [args...]
              start a server, run the stdio handshake and lint its tools
              (exit 0 clean, 1 lint errors, 2 server could not be checked)
+  lint [--format text|json] <file>
+             lint a saved tools/list JSON file without starting a server
+             (exit 0 clean, 1 lint errors, 2 file could not be read)
   version    print the mcpcheck version
 `
 
@@ -42,6 +45,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "run":
 		return runServer(args[1:], stdout, stderr)
+	case "lint":
+		return lintFile(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -95,6 +100,51 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 		return report.ExitCode(result)
 	}
 	return emitText(stdout, stderr, result)
+}
+
+func lintFile(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("mcpcheck lint", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	format := fs.String("format", "text", "report format: text or json")
+	if err := fs.Parse(args); err != nil {
+		return report.ExitUnable
+	}
+	if *format != "text" && *format != "json" {
+		fmt.Fprintf(stderr, "mcpcheck lint: --format must be text or json, got %q\n", *format)
+		return report.ExitUnable
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(stderr, "mcpcheck lint: expected exactly one file; usage: mcpcheck lint [--format text|json] <file>")
+		return report.ExitUnable
+	}
+
+	file, err := os.Open(fs.Arg(0))
+	if err != nil {
+		fmt.Fprintf(stderr, "mcpcheck lint: %v\n", err)
+		return report.ExitUnable
+	}
+	defer file.Close()
+	tools, err := lint.LoadTools(file)
+	if err != nil {
+		fmt.Fprintf(stderr, "mcpcheck lint: %s: %v\n", fs.Arg(0), err)
+		return report.ExitUnable
+	}
+
+	names := make([]string, len(tools))
+	for i, tool := range tools {
+		names[i] = tool.Name
+	}
+	result := report.Result{Offline: true, Tools: names, Findings: lint.Check(tools)}
+	if *format == "json" {
+		err = report.JSON(stdout, result)
+	} else {
+		err = report.Text(stdout, result)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "mcpcheck lint: writing report: %v\n", err)
+		return report.ExitUnable
+	}
+	return report.ExitCode(result)
 }
 
 // Check runs the handshake over conn, lints the listed tools and prints the

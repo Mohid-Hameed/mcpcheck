@@ -1,0 +1,37 @@
+{
+  "tools": [
+    {
+      "name": "read_file",
+      "description": "Read a UTF-8 text file and return its contents.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "path": {"type": "string", "description": "Path of the file to read."}
+        },
+        "required": ["path"]
+      }
+    },
+    {
+      "name": "search_files",
+      "description": "Find files whose names match any of the given patterns.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patterns": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {"type": "string"},
+            "description": "Glob patterns to match."
+          },
+          "limit": {"type": "integer", "description": "Maximum number of results."}
+        },
+        "required": ["patterns"]
+      }
+    },
+    {
+      "name": "current_time",
+      "description": "Return the current time in RFC 3339 format.",
+      "inputSchema": {"type": "object", "properties": {}}
+    }
+  ]
+}
