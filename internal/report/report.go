@@ -35,8 +35,10 @@ type Failure struct {
 }
 
 // Result is the outcome of checking one server. Failure is nil when the
-// handshake completed.
+// handshake completed. Offline marks a lint of a saved tool list, which has no
+// server to describe.
 type Result struct {
+	Offline  bool
 	Server   Server
 	Tools    []string
 	Findings []lint.Finding
@@ -62,7 +64,11 @@ func Text(w io.Writer, r Result) error {
 	if r.Failure != nil {
 		return textFailure(w, r.Failure)
 	}
-	if _, err := fmt.Fprintf(w, "server: %s %s (protocol %s)\nhandshake ok: %d tools\n",
+	if r.Offline {
+		if _, err := fmt.Fprintf(w, "%d tools\n", len(r.Tools)); err != nil {
+			return err
+		}
+	} else if _, err := fmt.Fprintf(w, "server: %s %s (protocol %s)\nhandshake ok: %d tools\n",
 		r.Server.Name, r.Server.Version, r.Server.ProtocolVersion, len(r.Tools)); err != nil {
 		return err
 	}
@@ -135,20 +141,23 @@ type jsonFinding struct {
 
 type jsonReport struct {
 	OK       bool          `json:"ok"`
-	Server   jsonServer    `json:"server"`
+	Server   *jsonServer   `json:"server"`
 	Tools    []string      `json:"tools"`
 	Findings []jsonFinding `json:"findings"`
 	Failure  *jsonFailure  `json:"failure"`
 }
 
 // JSON writes the machine-readable report, indented by two spaces. ok is true
-// exactly when ExitCode is ExitOK. Lists are always arrays, never null.
+// exactly when ExitCode is ExitOK. server is null for an offline lint. Lists are always arrays, never null.
 func JSON(w io.Writer, r Result) error {
 	out := jsonReport{
 		OK:       ExitCode(r) == ExitOK,
-		Server:   jsonServer(r.Server),
 		Tools:    append([]string{}, r.Tools...),
 		Findings: make([]jsonFinding, len(r.Findings)),
+	}
+	if !r.Offline {
+		server := jsonServer(r.Server)
+		out.Server = &server
 	}
 	for i, finding := range r.Findings {
 		out.Findings[i] = jsonFinding(finding)

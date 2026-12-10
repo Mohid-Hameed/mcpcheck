@@ -1,0 +1,47 @@
+{
+  "jsonrpc": "2.0",
+  "id": 2,
+  "result": {
+    "tools": [
+      {
+        "name": "bad name!",
+        "description": "The name has characters clients reject.",
+        "inputSchema": {"type": "object", "properties": {}}
+      },
+      {
+        "name": "twin",
+        "description": "First tool with this name.",
+        "inputSchema": {"type": "object", "properties": {}}
+      },
+      {
+        "name": "twin",
+        "description": "Second tool with this name.",
+        "inputSchema": {"type": "object", "properties": {}}
+      },
+      {
+        "name": "no_schema",
+        "description": "Has no inputSchema."
+      },
+      {
+        "name": "string_root",
+        "description": "Root type is not object.",
+        "inputSchema": {"type": "string"}
+      },
+      {
+        "name": "array_properties",
+        "description": "properties is an array.",
+        "inputSchema": {"type": "object", "properties": []}
+      },
+      {
+        "name": "string_required",
+        "description": "required is a string.",
+        "inputSchema": {"type": "object", "properties": {}, "required": "path"}
+      },
+      {
+        "name": "unknown_required",
+        "description": "required names a missing property.",
+        "inputSchema": {"type": "object", "properties": {}, "required": ["path"]}
+      }
+    ]
+  }
+}
