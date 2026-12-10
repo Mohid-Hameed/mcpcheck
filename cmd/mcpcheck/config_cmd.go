@@ -7,7 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/mohidhameed/mcpcheck/internal/config"
 	"github.com/mohidhameed/mcpcheck/internal/jsonrpc"
@@ -41,6 +44,15 @@ func startAndCheck(ctx context.Context, entry config.Entry, timeout time.Duratio
 type skippedJSON struct {
 	Skipped bool   `json:"skipped"`
 	Reason  string `json:"reason"`
+}
+
+// headerName quotes names containing control characters so a newline in a
+// server name cannot split the "== name ==" header across lines.
+func headerName(name string) string {
+	if strings.ContainsFunc(name, unicode.IsControl) {
+		return strconv.Quote(name)
+	}
+	return name
 }
 
 func checkConfig(args []string, stdout, stderr io.Writer, runEntry entryRunner) int {
@@ -100,7 +112,7 @@ func checkConfig(args []string, stdout, stderr io.Writer, runEntry entryRunner) 
 			skipped++
 			jsonReports[entry.Name] = skippedJSON{Skipped: true, Reason: skipReason}
 			if *format == "text" {
-				write("== %s ==\nskipped: %s\n\n", entry.Name, skipReason)
+				write("== %s ==\nskipped: %s\n\n", headerName(entry.Name), skipReason)
 			}
 			continue
 		}
@@ -119,7 +131,7 @@ func checkConfig(args []string, stdout, stderr io.Writer, runEntry entryRunner) 
 			jsonReports[entry.Name] = json.RawMessage(bytes.TrimSpace(rendered.Bytes()))
 		} else {
 			err = report.Text(&rendered, result)
-			write("== %s ==\n%s\n", entry.Name, rendered.String())
+			write("== %s ==\n%s\n", headerName(entry.Name), rendered.String())
 		}
 		if err != nil {
 			fmt.Fprintf(stderr, "mcpcheck config: rendering report for %s: %v\n", entry.Name, err)
