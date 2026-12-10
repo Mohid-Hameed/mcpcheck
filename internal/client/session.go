@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mohidhameed/mcpcheck/internal/jsonrpc"
+	"github.com/mohidhameed/mcpcheck/internal/lint"
 	"github.com/mohidhameed/mcpcheck/internal/version"
 )
 
@@ -23,7 +24,7 @@ const (
 
 // maxToolPages bounds pagination so a server that keeps returning new cursors
 // cannot keep the check running forever.
-const maxToolPages = 1000
+const maxToolPages = 50
 
 // Tool is one entry of a tools/list result. The schema stays raw so lint rules
 // can inspect exactly what the server sent.
@@ -39,6 +40,9 @@ type Session struct {
 	ServerVersion   string
 	ProtocolVersion string
 	Tools           []Tool
+	// Findings are protocol problems seen during the session, as opposed to
+	// problems in the tool schemas.
+	Findings []lint.Finding
 }
 
 // StepError reports which step of the handshake failed and why.
@@ -84,6 +88,7 @@ func Run(ctx context.Context, conn *jsonrpc.Conn, stepTimeout time.Duration) (*S
 		ProtocolVersion: initResult.ProtocolVersion,
 	}
 	cursor := ""
+	sentCursors := map[string]bool{}
 	for page := 0; page < maxToolPages; page++ {
 		var params any
 		if cursor != "" {
@@ -104,6 +109,16 @@ func Run(ctx context.Context, conn *jsonrpc.Conn, stepTimeout time.Duration) (*S
 		if list.NextCursor == "" {
 			return session, nil
 		}
+		if sentCursors[list.NextCursor] {
+			session.Findings = append(session.Findings, lint.Finding{
+				Level:   lint.LevelError,
+				Rule:    "pagination-loop",
+				Tool:    "-",
+				Message: fmt.Sprintf("tools/list returned cursor %q again", list.NextCursor),
+			})
+			return session, nil
+		}
+		sentCursors[list.NextCursor] = true
 		cursor = list.NextCursor
 	}
 	return nil, &StepError{Step: StepToolsList, Err: fmt.Errorf("more than %d pages", maxToolPages)}

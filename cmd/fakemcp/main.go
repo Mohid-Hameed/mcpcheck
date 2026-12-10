@@ -10,7 +10,7 @@ import (
 )
 
 func main() {
-	mode := flag.String("mode", fakemcp.ModeGood, "server behavior: good, warn, bad, hang or crash")
+	mode := flag.String("mode", fakemcp.ModeGood, "server behavior: good, warn, bad, hang, crash or paged")
 	flag.Parse()
 
 	if err := fakemcp.Serve(*mode, os.Stdin, os.Stdout); err != nil {
