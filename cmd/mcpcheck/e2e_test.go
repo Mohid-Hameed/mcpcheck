@@ -92,19 +92,19 @@ done
 }
 
 func TestE2EShellServerFullOutput(t *testing.T) {
-	server := writeServer(t, "", `"result":{"tools":[{"name":"alpha","inputSchema":{"type":"object"}},{"name":"beta"}]}`)
+	server := writeServer(t, "", `"result":{"tools":[{"name":"alpha","description":"a","inputSchema":{"type":"object"}},{"name":"beta","description":"b","inputSchema":{"type":"object"}}]}`)
 	code, stdout, stderr, _ := execMcpcheck(t, "run", "--", "sh", server)
 	if code != 0 || stderr != "" {
 		t.Fatalf("code %d stderr %q", code, stderr)
 	}
-	want := "server: shellsrv 9.9 (protocol 2025-06-18)\nhandshake ok: 2 tools\n  - alpha\n  - beta\n"
+	want := "server: shellsrv 9.9 (protocol 2025-06-18)\nhandshake ok: 2 tools\n  - alpha\n  - beta\n0 errors, 0 warnings\n"
 	if stdout != want {
 		t.Errorf("stdout = %q, want %q", stdout, want)
 	}
 }
 
 func TestE2ENoisyStdoutBeforeReplies(t *testing.T) {
-	server := writeServer(t, `echo "Starting server v9.9..."; echo "listening"`, `"result":{"tools":[{"name":"only"}]}`)
+	server := writeServer(t, `echo "Starting server v9.9..."; echo "listening"`, `"result":{"tools":[{"name":"only","description":"o","inputSchema":{"type":"object"}}]}`)
 	code, stdout, stderr, _ := execMcpcheck(t, "run", "--", "sh", server)
 	if code != 0 {
 		t.Fatalf("code %d stderr %q", code, stderr)
@@ -174,7 +174,7 @@ func TestE2EServerArgsWithSpacesArePassedIntact(t *testing.T) {
 func TestE2EBuiltFakemcpModes(t *testing.T) {
 	fake := buildFakemcp(t)
 	code, stdout, stderr, _ := execMcpcheck(t, "run", "--", fake, "-mode", "good")
-	want := "server: fakemcp 0.1.0 (protocol 2025-06-18)\nhandshake ok: 3 tools\n  - echo\n  - add\n  - search\n"
+	want := "server: fakemcp 0.1.0 (protocol 2025-06-18)\nhandshake ok: 3 tools\n  - echo\n  - add\n  - search\n0 errors, 0 warnings\n"
 	if code != 0 || stdout != want {
 		t.Errorf("good: code %d stdout %q stderr %q", code, stdout, stderr)
 	}
