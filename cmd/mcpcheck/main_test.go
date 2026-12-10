@@ -2,9 +2,95 @@ package main
 
 import (
 	"bytes"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/mohidhameed/mcpcheck/internal/fakemcp"
 )
+
+// TestMain lets the test binary stand in for an MCP server: with
+// MCPCHECK_TEST_SERVER set it serves fakemcp in that mode instead of testing.
+func TestMain(m *testing.M) {
+	if mode := os.Getenv("MCPCHECK_TEST_SERVER"); mode != "" {
+		if err := fakemcp.Serve(mode, os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func runWithServer(t *testing.T, mode string, extra ...string) (int, string, string) {
+	t.Helper()
+	t.Setenv("MCPCHECK_TEST_SERVER", mode)
+	args := append([]string{"run"}, extra...)
+	args = append(args, "--", os.Args[0])
+	var stdout, stderr bytes.Buffer
+	code := run(args, &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
+}
+
+func TestRunGoodServer(t *testing.T) {
+	code, stdout, stderr := runWithServer(t, "good")
+	if code != 0 {
+		t.Fatalf("exit code = %d, stderr %q", code, stderr)
+	}
+	want := "server: fakemcp 0.1.0 (protocol 2025-06-18)\nhandshake ok: 3 tools\n  - echo\n  - add\n  - search\n"
+	if stdout != want {
+		t.Errorf("stdout = %q, want %q", stdout, want)
+	}
+}
+
+func TestRunHangTimesOutAtToolsList(t *testing.T) {
+	code, _, stderr := runWithServer(t, "hang", "--timeout", "300ms")
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
+	}
+	if !strings.Contains(stderr, "handshake failed at tools/list:") {
+		t.Errorf("stderr = %q", stderr)
+	}
+}
+
+func TestRunCrashFailsAtToolsList(t *testing.T) {
+	code, _, stderr := runWithServer(t, "crash", "--timeout", "5s")
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
+	}
+	if !strings.Contains(stderr, "handshake failed at tools/list:") {
+		t.Errorf("stderr = %q", stderr)
+	}
+}
+
+func TestRunPrintsStderrTail(t *testing.T) {
+	code, _, stderr := runWithServer(t, "no-such-mode", "--timeout", "5s")
+	if code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
+	}
+	if !strings.Contains(stderr, "handshake failed at initialize:") || !strings.Contains(stderr, "no-such-mode") {
+		t.Errorf("stderr = %q, want failure at initialize and the server's stderr", stderr)
+	}
+}
+
+func TestRunWithoutCommand(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"run"}, &stdout, &stderr); code != 2 {
+		t.Errorf("exit code = %d, want 2", code)
+	}
+	if !strings.Contains(stderr.String(), "missing server command") {
+		t.Errorf("stderr = %q", stderr.String())
+	}
+}
+
+func TestRunUnstartableCommand(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"run", "--", "mcpcheck-no-such-command"}, &stdout, &stderr)
+	if code != 2 || !strings.Contains(stderr.String(), "mcpcheck-no-such-command") {
+		t.Errorf("code = %d, stderr = %q", code, stderr.String())
+	}
+}
 
 func TestRun(t *testing.T) {
 	tests := []struct {
