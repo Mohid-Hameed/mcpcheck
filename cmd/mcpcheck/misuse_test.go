@@ -71,6 +71,9 @@ func TestRunServerPrintsOnlyGarbageThenExits(t *testing.T) {
 	if !strings.Contains(stderr, "handshake failed at initialize:") || !strings.Contains(stderr, "oops") {
 		t.Errorf("stderr = %q", stderr)
 	}
+	if !strings.Contains(stderr, "non-JSON stdout lines (1):") || !strings.Contains(stderr, "  not json at all") {
+		t.Errorf("stderr = %q", stderr)
+	}
 }
 
 func TestRunServerGarbageThenSilenceTimesOut(t *testing.T) {

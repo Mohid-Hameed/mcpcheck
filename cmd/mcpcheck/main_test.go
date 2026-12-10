@@ -59,7 +59,10 @@ func TestRunCrashFailsAtToolsList(t *testing.T) {
 	if code != 2 {
 		t.Errorf("exit code = %d, want 2", code)
 	}
-	if !strings.Contains(stderr, "handshake failed at tools/list:") {
+	// The server exits right after initialize, so the failure surfaces at the
+	// notification write or at tools/list depending on timing.
+	if !strings.Contains(stderr, "handshake failed at tools/list:") &&
+		!strings.Contains(stderr, "handshake failed at notifications/initialized:") {
 		t.Errorf("stderr = %q", stderr)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mohidhameed/mcpcheck/internal/jsonrpc"
+	"github.com/mohidhameed/mcpcheck/internal/version"
 )
 
 // ProtocolVersion is the MCP revision mcpcheck announces in initialize.
@@ -56,7 +57,7 @@ func Run(ctx context.Context, conn *jsonrpc.Conn, stepTimeout time.Duration) (*S
 	initParams := map[string]any{
 		"protocolVersion": ProtocolVersion,
 		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "mcpcheck", "version": "0.1.0"},
+		"clientInfo":      map[string]any{"name": "mcpcheck", "version": version.Version},
 	}
 	raw, err := call(ctx, conn, StepInitialize, initParams, stepTimeout)
 	if err != nil {

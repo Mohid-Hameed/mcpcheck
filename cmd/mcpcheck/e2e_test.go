@@ -180,7 +180,10 @@ func TestE2EBuiltFakemcpModes(t *testing.T) {
 	}
 	for _, mode := range []string{"crash", "hang"} {
 		code, stdout, stderr, _ := execMcpcheck(t, "run", "--timeout", "500ms", "--", fake, "-mode", mode)
-		if code != 2 || stdout != "" || !strings.Contains(stderr, "handshake failed at tools/list:") {
+		// A crashed server may fail the notification write before tools/list.
+		failedAtExpectedStep := strings.Contains(stderr, "handshake failed at tools/list:") ||
+			(mode == "crash" && strings.Contains(stderr, "handshake failed at notifications/initialized:"))
+		if code != 2 || stdout != "" || !failedAtExpectedStep {
 			t.Errorf("%s: code %d stdout %q stderr %q", mode, code, stdout, stderr)
 		}
 	}

@@ -83,7 +83,7 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 	session, err := client.Run(ctx, conn, *timeout)
 	if err != nil {
 		server.Close()
-		reportFailure(stderr, err, server.StderrTail())
+		reportFailure(stderr, err, conn.Skipped(), server.StderrTail())
 		return exitUnable
 	}
 
@@ -95,12 +95,18 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 	return exitOK
 }
 
-func reportFailure(w io.Writer, err error, stderrTail []string) {
+func reportFailure(w io.Writer, err error, skippedStdout, stderrTail []string) {
 	var stepErr *client.StepError
 	if errors.As(err, &stepErr) {
 		fmt.Fprintf(w, "handshake failed at %s: %v\n", stepErr.Step, stepErr.Err)
 	} else {
 		fmt.Fprintf(w, "handshake failed: %v\n", err)
+	}
+	if len(skippedStdout) > 0 {
+		fmt.Fprintf(w, "non-JSON stdout lines (%d):\n", len(skippedStdout))
+		for _, line := range skippedStdout {
+			fmt.Fprintf(w, "  %s\n", line)
+		}
 	}
 	if len(stderrTail) == 0 {
 		return
