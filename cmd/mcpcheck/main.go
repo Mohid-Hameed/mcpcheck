@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"time"
+	"unicode"
 
 	"github.com/mohidhameed/mcpcheck/internal/client"
 	"github.com/mohidhameed/mcpcheck/internal/jsonrpc"
@@ -104,13 +106,13 @@ func Check(ctx context.Context, conn *jsonrpc.Conn, timeout time.Duration, stdou
 	fmt.Fprintf(stdout, "handshake ok: %d tools\n", len(session.Tools))
 	tools := make([]lint.Tool, len(session.Tools))
 	for i, tool := range session.Tools {
-		fmt.Fprintf(stdout, "  - %s\n", tool.Name)
+		fmt.Fprintf(stdout, "  - %s\n", singleLine(tool.Name))
 		tools[i] = lint.Tool(tool)
 	}
 
 	var errorCount, warningCount int
 	for _, finding := range lint.Check(tools) {
-		fmt.Fprintf(stdout, "%s %s %s: %s\n", finding.Level, finding.Rule, finding.Tool, finding.Message)
+		fmt.Fprintf(stdout, "%s %s %s: %s\n", finding.Level, finding.Rule, singleLine(finding.Tool), finding.Message)
 		if finding.Level == lint.LevelError {
 			errorCount++
 		} else {
@@ -122,6 +124,17 @@ func Check(ctx context.Context, conn *jsonrpc.Conn, timeout time.Duration, stdou
 		return exitErrors
 	}
 	return exitOK
+}
+
+// singleLine quotes a server-supplied name only when it holds characters
+// that would break the one-finding-per-line output format.
+func singleLine(name string) string {
+	for _, r := range name {
+		if !unicode.IsPrint(r) {
+			return strconv.Quote(name)
+		}
+	}
+	return name
 }
 
 func reportFailure(w io.Writer, err error, skippedStdout, stderrTail []string) {
