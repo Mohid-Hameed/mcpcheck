@@ -1,6 +1,7 @@
 package lint
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -21,7 +22,12 @@ type toolsEnvelope struct {
 // tools, a result object ({"tools": [...]}), or a full JSON-RPC response
 // ({"result": {"tools": [...]}}).
 func LoadTools(r io.Reader) ([]Tool, error) {
-	dec := json.NewDecoder(r)
+	// Windows editors prepend a BOM, which encoding/json rejects.
+	buffered := bufio.NewReader(r)
+	if prefix, err := buffered.Peek(3); err == nil && bytes.Equal(prefix, []byte("\xef\xbb\xbf")) {
+		buffered.Discard(3)
+	}
+	dec := json.NewDecoder(buffered)
 	var document json.RawMessage
 	if err := dec.Decode(&document); err != nil {
 		if errors.Is(err, io.EOF) {
