@@ -106,6 +106,80 @@ func TestRunRPCErrorOnInitialize(t *testing.T) {
 	}
 }
 
+// serveTools answers initialize and every tools/list with reply(cursor).
+func serveTools(t *testing.T, reply func(cursor string) string) *jsonrpc.Conn {
+	return connect(t, func(r io.Reader, w io.Writer) {
+		br := bufio.NewReader(r)
+		for {
+			line, err := br.ReadBytes('\n')
+			if err != nil {
+				return
+			}
+			var req struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+				Params struct {
+					Cursor string `json:"cursor"`
+				} `json:"params"`
+			}
+			_ = json.Unmarshal(line, &req)
+			switch req.Method {
+			case "initialize":
+				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","serverInfo":{"name":"s","version":"1"}}}`+"\n", req.ID)
+			case "tools/list":
+				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`+"\n", req.ID, reply(req.Params.Cursor))
+			}
+		}
+	})
+}
+
+func TestRunEmptyAndMissingToolsAreNotErrors(t *testing.T) {
+	for _, result := range []string{`{"tools":[]}`, `{}`, `{"tools":null}`} {
+		session, err := Run(context.Background(), serveTools(t, func(string) string { return result }), 2*time.Second)
+		if err != nil {
+			t.Errorf("result %s: %v", result, err)
+			continue
+		}
+		if len(session.Tools) != 0 {
+			t.Errorf("result %s: tools = %v", result, session.Tools)
+		}
+	}
+}
+
+func TestRunKeepsOrderAcrossManyPages(t *testing.T) {
+	const pages = 50
+	conn := serveTools(t, func(cursor string) string {
+		page := 0
+		fmt.Sscanf(cursor, "c%d", &page)
+		next := ""
+		if page+1 < pages {
+			next = fmt.Sprintf(`,"nextCursor":"c%d"`, page+1)
+		}
+		return fmt.Sprintf(`{"tools":[{"name":"t%d"},{"name":"t%d"}]%s}`, page, page, next)
+	})
+	session, err := Run(context.Background(), conn, 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(session.Tools) != 2*pages {
+		t.Fatalf("got %d tools, want %d", len(session.Tools), 2*pages)
+	}
+	for i, tool := range session.Tools {
+		if want := fmt.Sprintf("t%d", i/2); tool.Name != want {
+			t.Fatalf("tool %d = %q, want %q", i, tool.Name, want)
+		}
+	}
+}
+
+func TestRunStopsWhenServerNeverEndsPagination(t *testing.T) {
+	conn := serveTools(t, func(string) string { return `{"tools":[],"nextCursor":"again"}` })
+	_, err := Run(context.Background(), conn, 5*time.Second)
+	var stepErr *StepError
+	if !errors.As(err, &stepErr) || stepErr.Step != StepToolsList {
+		t.Fatalf("err = %v, want StepError at tools/list", err)
+	}
+}
+
 func TestRunFollowsPagination(t *testing.T) {
 	cursors := make(chan string, 4)
 	conn := connect(t, func(r io.Reader, w io.Writer) {

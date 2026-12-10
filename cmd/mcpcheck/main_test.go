@@ -92,6 +92,24 @@ func TestRunUnstartableCommand(t *testing.T) {
 	}
 }
 
+func TestRunRejectsNonPositiveTimeout(t *testing.T) {
+	for _, timeout := range []string{"0s", "-5s"} {
+		code, stdout, stderr := runWithServer(t, "good", "--timeout", timeout)
+		if code != 2 || stdout != "" || !strings.Contains(stderr, "timeout") {
+			t.Errorf("timeout %s: code %d, stdout %q, stderr %q", timeout, code, stdout, stderr)
+		}
+	}
+}
+
+func TestRunPassesFlagLookingArgsToServer(t *testing.T) {
+	t.Setenv("MCPCHECK_TEST_SERVER", "good")
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"run", "--", os.Args[0], "--timeout", "0s", "-x"}, &stdout, &stderr)
+	if code != 0 || !strings.Contains(stdout.String(), "handshake ok: 3 tools") {
+		t.Errorf("code %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}
+
 func TestRun(t *testing.T) {
 	tests := []struct {
 		name       string

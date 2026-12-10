@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // StderrLines is how many trailing stderr lines a Process remembers.
@@ -99,16 +100,25 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 		t.add(strings.TrimSuffix(line, "\r"))
 		t.partial = rest
 	}
-	if len(t.partial) > maxLineBytes {
-		t.partial = t.partial[:maxLineBytes]
-	}
+	t.partial = truncateLine(t.partial)
 	return len(p), nil
 }
 
-func (t *tailBuffer) add(line string) {
-	if len(line) > maxLineBytes {
-		line = line[:maxLineBytes]
+// truncateLine cuts line to maxLineBytes, backing up to a rune boundary so
+// the cut never leaves a partial multi-byte character.
+func truncateLine(line string) string {
+	if len(line) <= maxLineBytes {
+		return line
 	}
+	cut := maxLineBytes
+	for cut > 0 && !utf8.RuneStart(line[cut]) {
+		cut--
+	}
+	return line[:cut]
+}
+
+func (t *tailBuffer) add(line string) {
+	line = truncateLine(line)
 	if len(t.done) == t.max {
 		copy(t.done, t.done[1:])
 		t.done = t.done[:t.max-1]
