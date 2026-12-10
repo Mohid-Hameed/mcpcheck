@@ -15,6 +15,12 @@ import (
 const (
 	// ModeGood completes the handshake and lists three tools.
 	ModeGood = "good"
+	// ModeWarn completes the handshake and lists tools that trigger lint
+	// warnings only: an unbounded array and a property without a description.
+	ModeWarn = "warn"
+	// ModeBad completes the handshake and lists tools that trigger lint errors:
+	// a duplicate name, a name with a space and a non-object root type.
+	ModeBad = "bad"
 	// ModeHang answers initialize but never answers tools/list.
 	ModeHang = "hang"
 	// ModeCrash stops serving right after answering initialize.
@@ -82,14 +88,61 @@ var tools = []map[string]any{
 	},
 }
 
+var warnTools = []map[string]any{
+	tools[0],
+	tools[1],
+	{
+		"name":        "search",
+		"description": "Search documents for a query.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"query": map[string]any{"type": "string", "description": "Search terms."},
+				"tags":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Only match these tags."},
+				"limit": map[string]any{"type": "integer"},
+			},
+			"required": []string{"query"},
+		},
+	},
+}
+
+var badTools = []map[string]any{
+	tools[0],
+	tools[0],
+	{
+		"name":        "read file",
+		"description": "Read a file.",
+		"inputSchema": map[string]any{
+			"type":       "object",
+			"properties": map[string]any{"path": map[string]any{"type": "string", "description": "File path."}},
+		},
+	},
+	{
+		"name":        "shout",
+		"description": "Upper-case a string.",
+		"inputSchema": map[string]any{"type": "string"},
+	},
+}
+
+func toolsFor(mode string) []map[string]any {
+	switch mode {
+	case ModeWarn:
+		return warnTools
+	case ModeBad:
+		return badTools
+	default:
+		return tools
+	}
+}
+
 // Serve reads requests from r and writes responses to w until r ends. It
 // returns nil when r ends, ErrCrashed in crash mode, and an error for an
 // unknown mode or an I/O failure.
 func Serve(mode string, r io.Reader, w io.Writer) error {
 	switch mode {
-	case ModeGood, ModeHang, ModeCrash:
+	case ModeGood, ModeWarn, ModeBad, ModeHang, ModeCrash:
 	default:
-		return fmt.Errorf("fakemcp: unknown mode %q (want good, hang or crash)", mode)
+		return fmt.Errorf("fakemcp: unknown mode %q (want good, warn, bad, hang or crash)", mode)
 	}
 
 	// bufio.Reader rather than Scanner so long request lines are not rejected.
@@ -135,7 +188,7 @@ func respond(mode string, line []byte, w io.Writer) error {
 		if mode == ModeHang {
 			return nil
 		}
-		return writeReply(w, reply{ID: req.ID, Result: map[string]any{"tools": tools}})
+		return writeReply(w, reply{ID: req.ID, Result: map[string]any{"tools": toolsFor(mode)}})
 	default:
 		return writeReply(w, reply{ID: req.ID, Error: &replyError{Code: -32601, Message: "method not found: " + req.Method}})
 	}
