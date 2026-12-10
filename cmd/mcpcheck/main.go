@@ -8,21 +8,20 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"time"
-	"unicode"
 
 	"github.com/mohidhameed/mcpcheck/internal/client"
 	"github.com/mohidhameed/mcpcheck/internal/jsonrpc"
 	"github.com/mohidhameed/mcpcheck/internal/lint"
 	"github.com/mohidhameed/mcpcheck/internal/proc"
+	"github.com/mohidhameed/mcpcheck/internal/report"
 	"github.com/mohidhameed/mcpcheck/internal/version"
 )
 
 const usage = `usage: mcpcheck <command>
 
 commands:
-  run [--timeout 10s] -- <cmd> [args...]
+  run [--timeout 10s] [--format text|json] -- <cmd> [args...]
              start a server, run the stdio handshake and lint its tools
              (exit 0 clean, 1 lint errors, 2 server could not be checked)
   version    print the mcpcheck version
@@ -52,109 +51,103 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
-// Exit codes: 0 no lint errors, 1 lint errors found, 2 the server could not be
-// checked.
-const (
-	exitOK     = 0
-	exitErrors = 1
-	exitUnable = 2
-)
-
 func runServer(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mcpcheck run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	timeout := fs.Duration("timeout", 10*time.Second, "time allowed for each handshake step")
+	format := fs.String("format", "text", "report format: text or json")
 	if err := fs.Parse(args); err != nil {
-		return exitUnable
+		return report.ExitUnable
+	}
+	if *format != "text" && *format != "json" {
+		fmt.Fprintf(stderr, "mcpcheck run: --format must be text or json, got %q\n", *format)
+		return report.ExitUnable
 	}
 	command := fs.Args()
 	if len(command) == 0 {
-		fmt.Fprintln(stderr, "mcpcheck run: missing server command; usage: mcpcheck run [--timeout 10s] -- <cmd> [args...]")
-		return exitUnable
+		fmt.Fprintln(stderr, "mcpcheck run: missing server command; usage: mcpcheck run [--timeout 10s] [--format text|json] -- <cmd> [args...]")
+		return report.ExitUnable
 	}
 	if *timeout <= 0 {
 		fmt.Fprintln(stderr, "mcpcheck run: --timeout must be positive")
-		return exitUnable
+		return report.ExitUnable
 	}
 
 	ctx := context.Background()
 	server, err := proc.Start(ctx, command[0], command[1:]...)
 	if err != nil {
 		fmt.Fprintf(stderr, "mcpcheck run: %v\n", err)
-		return exitUnable
+		return report.ExitUnable
 	}
 	defer server.Close()
 
 	conn := jsonrpc.NewConn(server.Stdout, server.Stdin)
-	return Check(ctx, conn, *timeout, stdout, stderr, func() []string {
+	result := checkResult(ctx, conn, *timeout, func() []string {
 		server.Close()
 		return server.StderrTail()
 	})
+	if *format == "json" {
+		// A consumer of JSON reads one stream, so failures go to stdout too.
+		if err := report.JSON(stdout, result); err != nil {
+			fmt.Fprintf(stderr, "mcpcheck run: writing report: %v\n", err)
+			return report.ExitUnable
+		}
+		return report.ExitCode(result)
+	}
+	return emitText(stdout, stderr, result)
 }
 
 // Check runs the handshake over conn, lints the listed tools and prints the
-// report. stderrTail is called only when the handshake fails; it should stop
-// the server so the returned lines are complete.
+// text report. stderrTail is called only when the handshake fails; it should
+// stop the server so the returned lines are complete.
 func Check(ctx context.Context, conn *jsonrpc.Conn, timeout time.Duration, stdout, stderr io.Writer, stderrTail func() []string) int {
+	return emitText(stdout, stderr, checkResult(ctx, conn, timeout, stderrTail))
+}
+
+func checkResult(ctx context.Context, conn *jsonrpc.Conn, timeout time.Duration, stderrTail func() []string) report.Result {
 	session, err := client.Run(ctx, conn, timeout)
 	if err != nil {
-		reportFailure(stderr, err, conn.Skipped(), stderrTail())
-		return exitUnable
+		return report.Result{Failure: failureOf(err, conn.Skipped(), stderrTail())}
 	}
 
-	fmt.Fprintf(stdout, "server: %s %s (protocol %s)\n", session.ServerName, session.ServerVersion, session.ProtocolVersion)
-	fmt.Fprintf(stdout, "handshake ok: %d tools\n", len(session.Tools))
 	tools := make([]lint.Tool, len(session.Tools))
+	names := make([]string, len(session.Tools))
 	for i, tool := range session.Tools {
-		fmt.Fprintf(stdout, "  - %s\n", singleLine(tool.Name))
 		tools[i] = lint.Tool(tool)
+		names[i] = tool.Name
 	}
-
-	var errorCount, warningCount int
-	for _, finding := range lint.Check(tools) {
-		fmt.Fprintf(stdout, "%s %s %s: %s\n", finding.Level, finding.Rule, singleLine(finding.Tool), finding.Message)
-		if finding.Level == lint.LevelError {
-			errorCount++
-		} else {
-			warningCount++
-		}
+	return report.Result{
+		Server: report.Server{
+			Name:            session.ServerName,
+			Version:         session.ServerVersion,
+			ProtocolVersion: session.ProtocolVersion,
+		},
+		Tools:    names,
+		Findings: lint.Check(tools),
 	}
-	fmt.Fprintf(stdout, "%d errors, %d warnings\n", errorCount, warningCount)
-	if errorCount > 0 {
-		return exitErrors
-	}
-	return exitOK
 }
 
-// singleLine quotes a server-supplied name only when it holds characters
-// that would break the one-finding-per-line output format.
-func singleLine(name string) string {
-	for _, r := range name {
-		if !unicode.IsPrint(r) {
-			return strconv.Quote(name)
-		}
+// emitText prints the result and returns its exit code. If the report cannot be
+// written, the exit code is ExitUnable so a truncated report is never read as a
+// clean run.
+func emitText(stdout, stderr io.Writer, result report.Result) int {
+	w := stdout
+	if result.Failure != nil {
+		w = stderr
 	}
-	return name
+	if err := report.Text(w, result); err != nil {
+		fmt.Fprintf(stderr, "mcpcheck run: writing report: %v\n", err)
+		return report.ExitUnable
+	}
+	return report.ExitCode(result)
 }
 
-func reportFailure(w io.Writer, err error, skippedStdout, stderrTail []string) {
+func failureOf(err error, skippedStdout, stderrTail []string) *report.Failure {
+	failure := &report.Failure{Reason: err.Error(), SkippedStdout: skippedStdout, Stderr: stderrTail}
 	var stepErr *client.StepError
 	if errors.As(err, &stepErr) {
-		fmt.Fprintf(w, "handshake failed at %s: %v\n", stepErr.Step, stepErr.Err)
-	} else {
-		fmt.Fprintf(w, "handshake failed: %v\n", err)
+		failure.Step = stepErr.Step
+		failure.Reason = stepErr.Err.Error()
 	}
-	if len(skippedStdout) > 0 {
-		fmt.Fprintf(w, "non-JSON stdout lines (%d):\n", len(skippedStdout))
-		for _, line := range skippedStdout {
-			fmt.Fprintf(w, "  %s\n", line)
-		}
-	}
-	if len(stderrTail) == 0 {
-		return
-	}
-	fmt.Fprintf(w, "last %d stderr lines:\n", len(stderrTail))
-	for _, line := range stderrTail {
-		fmt.Fprintf(w, "  %s\n", line)
-	}
+	return failure
 }
