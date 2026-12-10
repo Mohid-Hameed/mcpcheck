@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
+	"strings"
 )
 
 const (
@@ -40,12 +42,16 @@ type objectSchema struct {
 	Required   []string                   `json:"required"`
 }
 
-// Check runs every rule over tools and returns the findings in tool order.
+// Check runs every rule over tools and returns the findings sorted by tool
+// name, then rule. Findings that tie keep the order in which they were found.
 func Check(tools []Tool) []Finding {
 	var findings []Finding
 	seen := make(map[string]bool, len(tools))
 	for _, tool := range tools {
 		findings = append(findings, checkName(tool)...)
+		if strings.TrimSpace(tool.Description) == "" {
+			findings = append(findings, warningFinding("description-missing", tool.Name, "tool has no description"))
+		}
 		if seen[tool.Name] {
 			findings = append(findings, errorFinding("duplicate-name", tool.Name,
 				fmt.Sprintf("more than one tool is named %q", tool.Name)))
@@ -53,11 +59,74 @@ func Check(tools []Tool) []Finding {
 		seen[tool.Name] = true
 		findings = append(findings, checkSchema(tool)...)
 	}
+	sort.SliceStable(findings, func(i, j int) bool {
+		if findings[i].Tool != findings[j].Tool {
+			return findings[i].Tool < findings[j].Tool
+		}
+		return findings[i].Rule < findings[j].Rule
+	})
 	return findings
 }
 
 func errorFinding(rule, tool, message string) Finding {
 	return Finding{Level: LevelError, Rule: rule, Tool: tool, Message: message}
+}
+
+func warningFinding(rule, tool, message string) Finding {
+	return Finding{Level: LevelWarning, Rule: rule, Tool: tool, Message: message}
+}
+
+// propertySchema holds the keywords of a top-level property that the warning
+// rules read.
+type propertySchema struct {
+	Type        json.RawMessage `json:"type"`
+	Description string          `json:"description"`
+	MaxItems    json.RawMessage `json:"maxItems"`
+}
+
+// isArrayType accepts both "array" and a type list such as ["array","null"].
+func isArrayType(raw json.RawMessage) bool {
+	var single string
+	if json.Unmarshal(raw, &single) == nil {
+		return single == "array"
+	}
+	var list []string
+	if json.Unmarshal(raw, &list) == nil {
+		for _, name := range list {
+			if name == "array" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func checkProperties(tool string, properties map[string]json.RawMessage) []Finding {
+	// Map order is random; sorted keys keep the report stable between runs.
+	names := make([]string, 0, len(properties))
+	for name := range properties {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var findings []Finding
+	for _, name := range names {
+		// A property that is not an object (for example `true`) is treated
+		// as an empty schema and reported as having no description.
+		var prop propertySchema
+		if err := json.Unmarshal(properties[name], &prop); err != nil {
+			prop = propertySchema{}
+		}
+		if strings.TrimSpace(prop.Description) == "" {
+			findings = append(findings, warningFinding("description-missing", tool,
+				fmt.Sprintf("property %q has no description", name)))
+		}
+		if isArrayType(prop.Type) && len(prop.MaxItems) == 0 {
+			findings = append(findings, warningFinding("array-unbounded", tool,
+				fmt.Sprintf("array property %q has no maxItems", name)))
+		}
+	}
+	return findings
 }
 
 func checkName(tool Tool) []Finding {
@@ -95,5 +164,5 @@ func checkSchema(tool Tool) []Finding {
 				fmt.Sprintf("required key %q is not in properties", key)))
 		}
 	}
-	return findings
+	return append(findings, checkProperties(tool.Name, schema.Properties)...)
 }

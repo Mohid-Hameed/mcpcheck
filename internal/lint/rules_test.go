@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-const okSchema = `{"type":"object","properties":{"q":{"type":"string"}},"required":["q"]}`
+const okSchema = `{"type":"object","properties":{"q":{"type":"string","description":"query"}},"required":["q"]}`
 
 func tool(name, schema string) Tool {
-	return Tool{Name: name, InputSchema: json.RawMessage(schema)}
+	return Tool{Name: name, Description: "does a thing", InputSchema: json.RawMessage(schema)}
 }
 
 func TestCheckRules(t *testing.T) {
@@ -36,7 +36,7 @@ func TestCheckRules(t *testing.T) {
 				{LevelError, "duplicate-name", "a", "more than one"},
 				{LevelError, "duplicate-name", "a", "more than one"},
 			}},
-		{"schema absent", []Tool{{Name: "a"}},
+		{"schema absent", []Tool{{Name: "a", Description: "d"}},
 			[]Finding{{LevelError, "schema-missing", "a", "no inputSchema"}}},
 		{"schema null", []Tool{tool("a", `null`)},
 			[]Finding{{LevelError, "schema-missing", "a", "no inputSchema"}}},
@@ -46,15 +46,32 @@ func TestCheckRules(t *testing.T) {
 			[]Finding{{LevelError, "schema-root-type", "a", "got missing"}}},
 		{"schema is not an object", []Tool{tool("a", `"object"`)},
 			[]Finding{{LevelError, "schema-root-type", "a", "not a valid object schema"}}},
-		{"required key not in properties", []Tool{tool("a", `{"type":"object","properties":{"q":{}},"required":["q","limit"]}`)},
+		{"required key not in properties", []Tool{tool("a", `{"type":"object","properties":{"q":{"description":"query"}},"required":["q","limit"]}`)},
 			[]Finding{{LevelError, "required-unknown", "a", `"limit"`}}},
 		{"required without properties", []Tool{tool("a", `{"type":"object","required":["q"]}`)},
 			[]Finding{{LevelError, "required-unknown", "a", `"q"`}}},
+		{"description missing on tool", []Tool{{Name: "a", InputSchema: json.RawMessage(okSchema)}},
+			[]Finding{{LevelWarning, "description-missing", "a", "tool has no description"}}},
+		{"description blank on tool", []Tool{{Name: "a", Description: "  ", InputSchema: json.RawMessage(okSchema)}},
+			[]Finding{{LevelWarning, "description-missing", "a", "tool has no description"}}},
+		{"description missing on property", []Tool{tool("a", `{"type":"object","properties":{"q":{"type":"string"}}}`)},
+			[]Finding{{LevelWarning, "description-missing", "a", `property "q"`}}},
+		{"property that is not an object", []Tool{tool("a", `{"type":"object","properties":{"q":true}}`)},
+			[]Finding{{LevelWarning, "description-missing", "a", `property "q"`}}},
+		{"nested property description is not required", []Tool{tool("a", `{"type":"object","properties":{"o":{"type":"object","description":"d","properties":{"x":{}}}}}`)}, nil},
+		{"array without maxItems", []Tool{tool("a", `{"type":"object","properties":{"tags":{"type":"array","description":"d"}}}`)},
+			[]Finding{{LevelWarning, "array-unbounded", "a", `"tags"`}}},
+		{"array with maxItems", []Tool{tool("a", `{"type":"object","properties":{"tags":{"type":"array","description":"d","maxItems":10}}}`)}, nil},
+		{"array with maxItems zero", []Tool{tool("a", `{"type":"object","properties":{"tags":{"type":"array","description":"d","maxItems":0}}}`)}, nil},
+		{"nullable array without maxItems", []Tool{tool("a", `{"type":"object","properties":{"tags":{"type":["array","null"],"description":"d"}}}`)},
+			[]Finding{{LevelWarning, "array-unbounded", "a", `"tags"`}}},
+		{"warnings are not reported for an invalid schema", []Tool{tool("a", `"object"`)},
+			[]Finding{{LevelError, "schema-root-type", "a", "not a valid object schema"}}},
 		{"several problems on one tool", []Tool{tool("bad name", `{"type":"string","required":["x"]}`)},
 			[]Finding{
 				{LevelError, "name-invalid", "bad name", "must match"},
-				{LevelError, "schema-root-type", "bad name", `got "string"`},
 				{LevelError, "required-unknown", "bad name", `"x"`},
+				{LevelError, "schema-root-type", "bad name", `got "string"`},
 			}},
 	}
 	for _, tt := range tests {
@@ -76,13 +93,32 @@ func TestCheckRules(t *testing.T) {
 	}
 }
 
-func TestCheckKeepsToolOrder(t *testing.T) {
-	got := Check([]Tool{{Name: "b"}, {Name: "a"}})
+func TestCheckSortsByToolThenRule(t *testing.T) {
+	got := Check([]Tool{
+		tool("b", `{"type":"string"}`),
+		{Name: "a", InputSchema: json.RawMessage(`{"type":"object","properties":{"z":{"type":"array"},"y":{}}}`)},
+	})
 	var order []string
 	for _, f := range got {
-		order = append(order, f.Tool)
+		order = append(order, f.Tool+" "+f.Rule)
 	}
-	if want := []string{"b", "a"}; !reflect.DeepEqual(order, want) {
+	want := []string{
+		"a array-unbounded",
+		"a description-missing",
+		"a description-missing",
+		"a description-missing",
+		"b schema-root-type",
+	}
+	if !reflect.DeepEqual(order, want) {
 		t.Errorf("order = %v, want %v", order, want)
+	}
+}
+
+func TestCheckListsPropertiesInNameOrder(t *testing.T) {
+	got := Check([]Tool{tool("a", `{"type":"object","properties":{"c":{},"a":{},"b":{}}}`)})
+	for i, name := range []string{`"a"`, `"b"`, `"c"`} {
+		if !strings.Contains(got[i].Message, name) {
+			t.Errorf("finding %d message %q does not mention %s", i, got[i].Message, name)
+		}
 	}
 }
