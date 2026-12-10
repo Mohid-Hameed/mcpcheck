@@ -1,0 +1,7 @@
+/mcpcheck
+/fakemcp
+dist/
+*.test
+*.out
+.DS_Store
+.env
