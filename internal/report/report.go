@@ -2,6 +2,7 @@
 package report
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"strconv"
@@ -110,6 +111,57 @@ func textFailure(w io.Writer, f *Failure) error {
 		}
 	}
 	return err
+}
+
+type jsonServer struct {
+	Name            string `json:"name"`
+	Version         string `json:"version"`
+	ProtocolVersion string `json:"protocolVersion"`
+}
+
+type jsonFailure struct {
+	Step   string   `json:"step"`
+	Reason string   `json:"reason"`
+	Stderr []string `json:"stderr"`
+}
+
+type jsonFinding struct {
+	Level   string `json:"level"`
+	Rule    string `json:"rule"`
+	Tool    string `json:"tool"`
+	Message string `json:"message"`
+}
+
+type jsonReport struct {
+	OK       bool          `json:"ok"`
+	Server   jsonServer    `json:"server"`
+	Tools    []string      `json:"tools"`
+	Findings []jsonFinding `json:"findings"`
+	Failure  *jsonFailure  `json:"failure"`
+}
+
+// JSON writes the machine-readable report, indented by two spaces. ok is true
+// exactly when ExitCode is ExitOK. Lists are always arrays, never null.
+func JSON(w io.Writer, r Result) error {
+	out := jsonReport{
+		OK:       ExitCode(r) == ExitOK,
+		Server:   jsonServer(r.Server),
+		Tools:    append([]string{}, r.Tools...),
+		Findings: make([]jsonFinding, len(r.Findings)),
+	}
+	for i, finding := range r.Findings {
+		out.Findings[i] = jsonFinding(finding)
+	}
+	if r.Failure != nil {
+		out.Failure = &jsonFailure{
+			Step:   r.Failure.Step,
+			Reason: r.Failure.Reason,
+			Stderr: append([]string{}, r.Failure.Stderr...),
+		}
+	}
+	encoder := json.NewEncoder(w)
+	encoder.SetIndent("", "  ")
+	return encoder.Encode(out)
 }
 
 // singleLine quotes a server-supplied name only when it holds characters

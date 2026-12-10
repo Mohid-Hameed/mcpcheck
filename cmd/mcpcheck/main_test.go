@@ -178,6 +178,27 @@ func TestRunWarnServerExitsZeroWithWarnings(t *testing.T) {
 	}
 }
 
+func TestRunFormatJSON(t *testing.T) {
+	code, stdout, _ := runWithServer(t, "good", "--format", "json")
+	if code != 0 || !strings.Contains(stdout, `"ok": true`) {
+		t.Errorf("code=%d stdout=%q", code, stdout)
+	}
+}
+
+func TestRunFormatJSONFailureGoesToStdout(t *testing.T) {
+	code, stdout, stderr := runWithServer(t, "no-such-mode", "--format", "json", "--timeout", "5s")
+	if code != 2 || !strings.Contains(stdout, `"ok": false`) || !strings.Contains(stdout, `"step": "initialize"`) || stderr != "" {
+		t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+func TestRunRejectsUnknownFormat(t *testing.T) {
+	code, _, stderr := runWithServer(t, "good", "--format", "xml")
+	if code != 2 || !strings.Contains(stderr, "--format must be text or json") {
+		t.Errorf("code=%d stderr=%q", code, stderr)
+	}
+}
+
 func TestRunBadServerExitsOne(t *testing.T) {
 	code, stdout, _ := runWithServer(t, "bad")
 	if code != 1 || !strings.Contains(stdout, "error name-invalid read file") {

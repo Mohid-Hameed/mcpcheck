@@ -21,7 +21,7 @@ import (
 const usage = `usage: mcpcheck <command>
 
 commands:
-  run [--timeout 10s] -- <cmd> [args...]
+  run [--timeout 10s] [--format text|json] -- <cmd> [args...]
              start a server, run the stdio handshake and lint its tools
              (exit 0 clean, 1 lint errors, 2 server could not be checked)
   version    print the mcpcheck version
@@ -55,12 +55,17 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("mcpcheck run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	timeout := fs.Duration("timeout", 10*time.Second, "time allowed for each handshake step")
+	format := fs.String("format", "text", "report format: text or json")
 	if err := fs.Parse(args); err != nil {
+		return report.ExitUnable
+	}
+	if *format != "text" && *format != "json" {
+		fmt.Fprintf(stderr, "mcpcheck run: --format must be text or json, got %q\n", *format)
 		return report.ExitUnable
 	}
 	command := fs.Args()
 	if len(command) == 0 {
-		fmt.Fprintln(stderr, "mcpcheck run: missing server command; usage: mcpcheck run [--timeout 10s] -- <cmd> [args...]")
+		fmt.Fprintln(stderr, "mcpcheck run: missing server command; usage: mcpcheck run [--timeout 10s] [--format text|json] -- <cmd> [args...]")
 		return report.ExitUnable
 	}
 	if *timeout <= 0 {
@@ -77,19 +82,29 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 	defer server.Close()
 
 	conn := jsonrpc.NewConn(server.Stdout, server.Stdin)
-	return Check(ctx, conn, *timeout, stdout, stderr, func() []string {
+	result := checkResult(ctx, conn, *timeout, func() []string {
 		server.Close()
 		return server.StderrTail()
 	})
+	if *format == "json" {
+		// A consumer of JSON reads one stream, so failures go to stdout too.
+		_ = report.JSON(stdout, result)
+		return report.ExitCode(result)
+	}
+	return emitText(stdout, stderr, result)
 }
 
 // Check runs the handshake over conn, lints the listed tools and prints the
-// report. stderrTail is called only when the handshake fails; it should stop
-// the server so the returned lines are complete.
+// text report. stderrTail is called only when the handshake fails; it should
+// stop the server so the returned lines are complete.
 func Check(ctx context.Context, conn *jsonrpc.Conn, timeout time.Duration, stdout, stderr io.Writer, stderrTail func() []string) int {
+	return emitText(stdout, stderr, checkResult(ctx, conn, timeout, stderrTail))
+}
+
+func checkResult(ctx context.Context, conn *jsonrpc.Conn, timeout time.Duration, stderrTail func() []string) report.Result {
 	session, err := client.Run(ctx, conn, timeout)
 	if err != nil {
-		return emit(stderr, report.Result{Failure: failureOf(err, conn.Skipped(), stderrTail())})
+		return report.Result{Failure: failureOf(err, conn.Skipped(), stderrTail())}
 	}
 
 	tools := make([]lint.Tool, len(session.Tools))
@@ -98,7 +113,7 @@ func Check(ctx context.Context, conn *jsonrpc.Conn, timeout time.Duration, stdou
 		tools[i] = lint.Tool(tool)
 		names[i] = tool.Name
 	}
-	return emit(stdout, report.Result{
+	return report.Result{
 		Server: report.Server{
 			Name:            session.ServerName,
 			Version:         session.ServerVersion,
@@ -106,12 +121,16 @@ func Check(ctx context.Context, conn *jsonrpc.Conn, timeout time.Duration, stdou
 		},
 		Tools:    names,
 		Findings: lint.Check(tools),
-	})
+	}
 }
 
-// emit prints the result and returns its exit code. A broken output stream
+// emitText prints the result and returns its exit code. A broken output stream
 // does not change the code, because the check itself completed.
-func emit(w io.Writer, result report.Result) int {
+func emitText(stdout, stderr io.Writer, result report.Result) int {
+	w := stdout
+	if result.Failure != nil {
+		w = stderr
+	}
 	_ = report.Text(w, result)
 	return report.ExitCode(result)
 }
