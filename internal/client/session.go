@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/mohidhameed/mcpcheck/internal/jsonrpc"
@@ -21,6 +23,13 @@ const (
 	StepInitialized = "notifications/initialized"
 	StepToolsList   = "tools/list"
 )
+
+// knownProtocolVersions are the MCP revisions mcpcheck recognizes.
+var knownProtocolVersions = []string{"2024-11-05", "2025-03-26", "2025-06-18"}
+
+// maxStdoutLineShown limits how much of the first stray stdout line goes into
+// the finding message.
+const maxStdoutLineShown = 80
 
 // maxToolPages bounds pagination so a server that keeps returning new cursors
 // cannot keep the check running forever.
@@ -87,6 +96,18 @@ func Run(ctx context.Context, conn *jsonrpc.Conn, stepTimeout time.Duration) (*S
 		ServerVersion:   initResult.ServerInfo.Version,
 		ProtocolVersion: initResult.ProtocolVersion,
 	}
+	session.Findings = append(session.Findings, initializeFindings(session)...)
+	if err := listTools(ctx, conn, session, stepTimeout); err != nil {
+		return nil, err
+	}
+	session.Findings = append(session.Findings, connectionFindings(conn)...)
+	return session, nil
+}
+
+// listTools follows nextCursor and appends every page's tools to session. A
+// repeating cursor ends the listing with a finding rather than an error, so the
+// tools collected so far are still linted.
+func listTools(ctx context.Context, conn *jsonrpc.Conn, session *Session, stepTimeout time.Duration) error {
 	cursor := ""
 	sentCursors := map[string]bool{}
 	for page := 0; page < maxToolPages; page++ {
@@ -96,32 +117,69 @@ func Run(ctx context.Context, conn *jsonrpc.Conn, stepTimeout time.Duration) (*S
 		}
 		raw, err := call(ctx, conn, StepToolsList, params, stepTimeout)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		var list struct {
 			Tools      []Tool `json:"tools"`
 			NextCursor string `json:"nextCursor"`
 		}
 		if err := json.Unmarshal(raw, &list); err != nil {
-			return nil, &StepError{Step: StepToolsList, Err: fmt.Errorf("invalid result: %w", err)}
+			return &StepError{Step: StepToolsList, Err: fmt.Errorf("invalid result: %w", err)}
 		}
 		session.Tools = append(session.Tools, list.Tools...)
 		if list.NextCursor == "" {
-			return session, nil
+			return nil
 		}
 		if sentCursors[list.NextCursor] {
-			session.Findings = append(session.Findings, lint.Finding{
-				Level:   lint.LevelError,
-				Rule:    "pagination-loop",
-				Tool:    "-",
-				Message: fmt.Sprintf("tools/list returned cursor %q again", list.NextCursor),
-			})
-			return session, nil
+			session.Findings = append(session.Findings, protocolFinding(lint.LevelError, "pagination-loop",
+				fmt.Sprintf("tools/list returned cursor %q again", list.NextCursor)))
+			return nil
 		}
 		sentCursors[list.NextCursor] = true
 		cursor = list.NextCursor
 	}
-	return nil, &StepError{Step: StepToolsList, Err: fmt.Errorf("more than %d pages", maxToolPages)}
+	return &StepError{Step: StepToolsList, Err: fmt.Errorf("more than %d pages", maxToolPages)}
+}
+
+func initializeFindings(session *Session) []lint.Finding {
+	var findings []lint.Finding
+	if !slices.Contains(knownProtocolVersions, session.ProtocolVersion) {
+		findings = append(findings, protocolFinding(lint.LevelWarning, "protocol-version",
+			fmt.Sprintf("server answered protocolVersion %q, expected one of %s",
+				session.ProtocolVersion, strings.Join(knownProtocolVersions, ", "))))
+	}
+	if session.ServerName == "" {
+		findings = append(findings, protocolFinding(lint.LevelError, "serverinfo-missing",
+			"initialize result has no serverInfo.name"))
+	}
+	return findings
+}
+
+// connectionFindings reports what the connection saw outside matched
+// request/response pairs. It runs after the last step so late output counts.
+func connectionFindings(conn *jsonrpc.Conn) []lint.Finding {
+	var findings []lint.Finding
+	if skipped := conn.Skipped(); len(skipped) > 0 {
+		findings = append(findings, protocolFinding(lint.LevelWarning, "stdout-noise",
+			fmt.Sprintf("server wrote non-JSON to stdout: %q", truncateRunes(skipped[0], maxStdoutLineShown))))
+	}
+	if unknown := conn.UnknownIDs(); len(unknown) > 0 {
+		findings = append(findings, protocolFinding(lint.LevelError, "id-mismatch",
+			fmt.Sprintf("received a response with id %s, which was never sent", unknown[0])))
+	}
+	return findings
+}
+
+func protocolFinding(level, rule, message string) lint.Finding {
+	return lint.Finding{Level: level, Rule: rule, Tool: "-", Message: message}
+}
+
+func truncateRunes(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	return string(runes[:limit])
 }
 
 func call(ctx context.Context, conn *jsonrpc.Conn, step string, params any, timeout time.Duration) (json.RawMessage, error) {

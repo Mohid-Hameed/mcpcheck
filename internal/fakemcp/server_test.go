@@ -39,6 +39,25 @@ func callWithTimeout(t *testing.T, conn *jsonrpc.Conn, method string) (json.RawM
 	return conn.Call(ctx, method, nil)
 }
 
+func TestNoisyModePrintsBannerThenCompletesHandshake(t *testing.T) {
+	conn, _ := start(t, ModeNoisy)
+
+	if _, err := callWithTimeout(t, conn, "initialize"); err != nil {
+		t.Fatal(err)
+	}
+	if got := conn.Skipped(); len(got) != 1 || got[0] != "starting fakemcp..." {
+		t.Errorf("Skipped() = %q, want the banner once", got)
+	}
+	raw, err := callWithTimeout(t, conn, "tools/list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct{ Tools []struct{ Name string } }
+	if err := json.Unmarshal(raw, &list); err != nil || len(list.Tools) != 3 {
+		t.Errorf("tools = %s, err %v", raw, err)
+	}
+}
+
 func TestGoodModeHandshakeAndTools(t *testing.T) {
 	conn, _ := start(t, ModeGood)
 

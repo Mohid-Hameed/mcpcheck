@@ -28,6 +28,9 @@ const (
 	// ModePaged lists five tools over three tools/list pages, linked by
 	// nextCursor.
 	ModePaged = "paged"
+	// ModeNoisy prints a non-JSON banner line to stdout before answering
+	// initialize, then behaves like good.
+	ModeNoisy = "noisy"
 )
 
 // ErrCrashed is returned by Serve in crash mode so a wrapping process can exit
@@ -196,9 +199,9 @@ func toolsFor(mode string) []map[string]any {
 // unknown mode or an I/O failure.
 func Serve(mode string, r io.Reader, w io.Writer) error {
 	switch mode {
-	case ModeGood, ModeWarn, ModeBad, ModeHang, ModeCrash, ModePaged:
+	case ModeGood, ModeWarn, ModeBad, ModeHang, ModeCrash, ModePaged, ModeNoisy:
 	default:
-		return fmt.Errorf("fakemcp: unknown mode %q (want good, warn, bad, hang, crash or paged)", mode)
+		return fmt.Errorf("fakemcp: unknown mode %q (want good, warn, bad, hang, crash, paged or noisy)", mode)
 	}
 
 	// bufio.Reader rather than Scanner so long request lines are not rejected.
@@ -231,6 +234,11 @@ func respond(mode string, line []byte, w io.Writer) error {
 
 	switch req.Method {
 	case "initialize":
+		if mode == ModeNoisy {
+			if _, err := io.WriteString(w, "starting fakemcp...\n"); err != nil {
+				return fmt.Errorf("fakemcp: write: %w", err)
+			}
+		}
 		err := writeReply(w, reply{ID: req.ID, Result: map[string]any{
 			"protocolVersion": protocolVersion,
 			"capabilities":    map[string]any{"tools": map[string]any{}},

@@ -163,6 +163,49 @@ func TestNonJSONLinesAreSkippedAndRecorded(t *testing.T) {
 	}
 }
 
+func TestResponsesWithUnsentIDsAreRecorded(t *testing.T) {
+	c, p := newPipedConn(t)
+	go func() {
+		p.readFrame(t)
+		p.writeLine(t, `{"jsonrpc":"2.0","id":7,"result":1}`)
+		p.writeLine(t, `{"jsonrpc":"2.0","id":"x","result":1}`)
+		p.writeLine(t, `{"jsonrpc":"2.0","id":0,"result":1}`)
+		p.writeLine(t, `{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}`)
+		p.writeLine(t, `{"jsonrpc":"2.0","id":1,"result":"ok"}`)
+	}()
+
+	if _, err := c.Call(context.Background(), "ping", nil); err != nil {
+		t.Fatal(err)
+	}
+	want := `7|"x"|0`
+	if got := strings.Join(c.UnknownIDs(), "|"); got != want {
+		t.Errorf("UnknownIDs() = %q, want %q", got, want)
+	}
+}
+
+func TestDuplicateReplyToFinishedRequestIsNotUnknown(t *testing.T) {
+	c, p := newPipedConn(t)
+	go func() {
+		p.readFrame(t)
+		p.writeLine(t, `{"jsonrpc":"2.0","id":1,"result":"ok"}`)
+		p.writeLine(t, `{"jsonrpc":"2.0","id":1,"result":"again"}`)
+		p.readFrame(t)
+		p.writeLine(t, `{"jsonrpc":"2.0","id":2,"result":"second"}`)
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, err := c.Call(ctx, "ping", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Call(ctx, "ping", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.UnknownIDs(); len(got) != 0 {
+		t.Errorf("UnknownIDs() = %q, want none", got)
+	}
+}
+
 func TestSkippedLinesAreTruncated(t *testing.T) {
 	long := strings.Repeat("x", maxRecordedLine*3)
 	c := NewConn(strings.NewReader(long+"\n"), io.Discard)
