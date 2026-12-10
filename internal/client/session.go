@@ -32,7 +32,9 @@ var knownProtocolVersions = []string{"2024-11-05", "2025-03-26", "2025-06-18"}
 const maxStdoutLineShown = 80
 
 // maxToolPages bounds pagination so a server that keeps returning new cursors
-// cannot keep the check running forever.
+// cannot keep the check running forever. The limit of 50 is the documented
+// behavior of mcpcheck: a server that needs more pages fails at tools/list
+// (exit 2) instead of being followed further.
 const maxToolPages = 50
 
 // Tool is one entry of a tools/list result. The schema stays raw so lint rules

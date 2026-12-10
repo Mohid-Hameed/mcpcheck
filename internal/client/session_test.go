@@ -189,20 +189,18 @@ func TestRunStopsAtPageCap(t *testing.T) {
 }
 
 func TestRunReportsRepeatingCursor(t *testing.T) {
-	cycles := map[string]string{
-		"same cursor again": `{"tools":[{"name":"a"}],"nextCursor":"again"}`,
+	conn := serveTools(t, func(string) string {
+		return `{"tools":[{"name":"a"}],"nextCursor":"again"}`
+	})
+	session, err := Run(context.Background(), conn, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for name, reply := range cycles {
-		session, err := Run(context.Background(), serveTools(t, func(string) string { return reply }), 5*time.Second)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		// First page, then the page for "again", whose reply repeats "again".
-		if len(session.Tools) != 2 {
-			t.Errorf("%s: tools = %d, want 2", name, len(session.Tools))
-		}
-		assertLoopFinding(t, name, session)
+	// First page, then the page for "again", whose reply repeats "again".
+	if len(session.Tools) != 2 {
+		t.Errorf("tools = %d, want 2", len(session.Tools))
 	}
+	assertLoopFinding(t, "same cursor again", session)
 }
 
 func TestRunReportsCursorCycleAcrossPages(t *testing.T) {
