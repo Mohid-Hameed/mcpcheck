@@ -185,9 +185,9 @@ func TestJSONLintErrorResult(t *testing.T) {
 
 func TestJSONHandshakeFailure(t *testing.T) {
 	got := decodeJSON(t, Result{Failure: &Failure{
-		Step: "tools/list", Reason: "timed out", Stderr: []string{"boom"},
+		Step: "tools/list", Reason: "timed out", SkippedStdout: []string{"Starting server..."}, Stderr: []string{"boom"},
 	}})
-	want := map[string]any{"step": "tools/list", "reason": "timed out", "stderr": []any{"boom"}}
+	want := map[string]any{"step": "tools/list", "reason": "timed out", "skippedStdout": []any{"Starting server..."}, "stderr": []any{"boom"}}
 	if got["ok"] != false || !reflect.DeepEqual(got["failure"], want) {
 		t.Errorf("ok=%v failure=%v, want false and %v", got["ok"], got["failure"], want)
 	}

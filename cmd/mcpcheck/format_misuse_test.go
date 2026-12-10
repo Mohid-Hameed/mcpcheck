@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"os"
 	"strings"
 	"testing"
 )
@@ -75,6 +77,48 @@ func TestRunJSONHandshakeFailureIsValidReport(t *testing.T) {
 		t.Errorf("stderr = %q", got)
 	}
 }
+
+func TestRunJSONFailureIncludesSkippedStdout(t *testing.T) {
+	code, stdout, _, _ := runShell(t, "echo 'Starting server...'; exit 1", "--format", "json", "--timeout", "5s")
+	if code != 2 {
+		t.Fatalf("code %d, stdout %q", code, stdout)
+	}
+	var parsed struct {
+		Failure struct {
+			SkippedStdout []string `json:"skippedStdout"`
+		} `json:"failure"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &parsed); err != nil {
+		t.Fatalf("stdout is not JSON: %v\n%s", err, stdout)
+	}
+	if got := strings.Join(parsed.Failure.SkippedStdout, "|"); got != "Starting server..." {
+		t.Errorf("skippedStdout = %q", got)
+	}
+}
+
+func TestRunJSONFailureWithSilentStdoutHasEmptySkippedArray(t *testing.T) {
+	_, stdout, _, _ := runShell(t, "exit 1", "--format", "json", "--timeout", "5s")
+	if !strings.Contains(stdout, `"skippedStdout": []`) {
+		t.Errorf("stdout = %s", stdout)
+	}
+}
+
+func TestRunFailingOutputWriterExitsTwo(t *testing.T) {
+	for _, format := range []string{"text", "json"} {
+		t.Run(format, func(t *testing.T) {
+			t.Setenv("MCPCHECK_TEST_SERVER", "good")
+			var stderr strings.Builder
+			code := runServer([]string{"--format", format, "--timeout", "5s", "--", os.Args[0]}, errWriter{}, &stderr)
+			if code != 2 || !strings.Contains(stderr.String(), "writing report") {
+				t.Errorf("code %d, stderr %q", code, stderr.String())
+			}
+		})
+	}
+}
+
+type errWriter struct{}
+
+func (errWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
 
 func TestRunJSONFailureWithSilentStderrHasEmptyArray(t *testing.T) {
 	_, stdout, _, _ := runShell(t, "exit 1", "--format", "json", "--timeout", "5s")

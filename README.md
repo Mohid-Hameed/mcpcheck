@@ -27,7 +27,7 @@ If the process exits early, a step times out, or the server returns a JSON-RPC e
 
 ## JSON report
 
-`--format json` prints one JSON document on stdout, also when the handshake fails:
+`--format json` prints one JSON document on stdout, also when the handshake fails. Usage errors (unknown flag, bad `--format`, non-positive `--timeout`, missing command) and a command that fails to start print nothing on stdout; they write a message to stderr and exit with code 2. If the report cannot be written, mcpcheck reports that on stderr and exits with code 2.
 
 ```json
 {
@@ -39,7 +39,7 @@ If the process exits early, a step times out, or the server returns a JSON-RPC e
 }
 ```
 
-On a handshake failure `ok` is false, `server` has empty fields, and `failure` is `{"step": ..., "reason": ..., "stderr": [...]}`. `step` is empty when the error is not tied to one step.
+On a handshake failure `ok` is false, `server` has empty fields, and `failure` is `{"step": ..., "reason": ..., "skippedStdout": [...], "stderr": [...]}`. `step` is empty when the error is not tied to one step. `skippedStdout` holds the non-JSON lines the server wrote to stdout (for example a startup banner), and `stderr` holds its last 20 stderr lines; both are always arrays.
 
 ## Exit codes
 

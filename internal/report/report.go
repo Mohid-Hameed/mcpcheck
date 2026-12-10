@@ -120,9 +120,10 @@ type jsonServer struct {
 }
 
 type jsonFailure struct {
-	Step   string   `json:"step"`
-	Reason string   `json:"reason"`
-	Stderr []string `json:"stderr"`
+	Step          string   `json:"step"`
+	Reason        string   `json:"reason"`
+	SkippedStdout []string `json:"skippedStdout"`
+	Stderr        []string `json:"stderr"`
 }
 
 type jsonFinding struct {
@@ -154,9 +155,10 @@ func JSON(w io.Writer, r Result) error {
 	}
 	if r.Failure != nil {
 		out.Failure = &jsonFailure{
-			Step:   r.Failure.Step,
-			Reason: r.Failure.Reason,
-			Stderr: append([]string{}, r.Failure.Stderr...),
+			Step:          r.Failure.Step,
+			Reason:        r.Failure.Reason,
+			SkippedStdout: append([]string{}, r.Failure.SkippedStdout...),
+			Stderr:        append([]string{}, r.Failure.Stderr...),
 		}
 	}
 	encoder := json.NewEncoder(w)

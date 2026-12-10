@@ -88,7 +88,10 @@ func runServer(args []string, stdout, stderr io.Writer) int {
 	})
 	if *format == "json" {
 		// A consumer of JSON reads one stream, so failures go to stdout too.
-		_ = report.JSON(stdout, result)
+		if err := report.JSON(stdout, result); err != nil {
+			fmt.Fprintf(stderr, "mcpcheck run: writing report: %v\n", err)
+			return report.ExitUnable
+		}
 		return report.ExitCode(result)
 	}
 	return emitText(stdout, stderr, result)
@@ -124,14 +127,18 @@ func checkResult(ctx context.Context, conn *jsonrpc.Conn, timeout time.Duration,
 	}
 }
 
-// emitText prints the result and returns its exit code. A broken output stream
-// does not change the code, because the check itself completed.
+// emitText prints the result and returns its exit code. If the report cannot be
+// written, the exit code is ExitUnable so a truncated report is never read as a
+// clean run.
 func emitText(stdout, stderr io.Writer, result report.Result) int {
 	w := stdout
 	if result.Failure != nil {
 		w = stderr
 	}
-	_ = report.Text(w, result)
+	if err := report.Text(w, result); err != nil {
+		fmt.Fprintf(stderr, "mcpcheck run: writing report: %v\n", err)
+		return report.ExitUnable
+	}
 	return report.ExitCode(result)
 }
 
