@@ -1,5 +1,5 @@
 // Package lint applies static rules to the tools returned by tools/list.
-// It does no I/O, so the same checks serve live runs and saved files.
+// It does no I/O.
 package lint
 
 import (
@@ -102,6 +102,12 @@ func isArrayType(raw json.RawMessage) bool {
 	return false
 }
 
+// isAbsent treats an explicit null like a missing keyword.
+func isAbsent(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
+}
+
 func hasDescription(raw json.RawMessage) bool {
 	var text string
 	return json.Unmarshal(raw, &text) == nil && strings.TrimSpace(text) != ""
@@ -127,7 +133,7 @@ func checkProperties(tool string, properties map[string]json.RawMessage) []Findi
 			findings = append(findings, warningFinding("description-missing", tool,
 				fmt.Sprintf("property %q has no description", name)))
 		}
-		if isArrayType(prop.Type) && len(prop.MaxItems) == 0 {
+		if isArrayType(prop.Type) && isAbsent(prop.MaxItems) {
 			findings = append(findings, warningFinding("array-unbounded", tool,
 				fmt.Sprintf("array property %q has no maxItems", name)))
 		}
@@ -164,12 +170,23 @@ func checkSchema(tool Tool) []Finding {
 		findings = append(findings, errorFinding("schema-root-type", tool.Name,
 			fmt.Sprintf(`root type must be "object", got %s`, got)))
 	}
-	// A wrongly typed properties or required keyword is not this tool's root
-	// type problem, so it is read as absent rather than failing the decode.
 	var properties map[string]json.RawMessage
-	_ = json.Unmarshal(schema.Properties, &properties)
+	propertiesValid := true
+	if !isAbsent(schema.Properties) && json.Unmarshal(schema.Properties, &properties) != nil {
+		propertiesValid = false
+		findings = append(findings, errorFinding("schema-properties-type", tool.Name,
+			"properties must be an object"))
+	}
 	var required []json.RawMessage
-	_ = json.Unmarshal(schema.Required, &required)
+	if !isAbsent(schema.Required) && json.Unmarshal(schema.Required, &required) != nil {
+		findings = append(findings, errorFinding("schema-required-type", tool.Name,
+			"required must be an array"))
+	}
+	// Without a usable properties object every key would look unknown, which
+	// would hide the real problem reported above.
+	if !propertiesValid {
+		return findings
+	}
 	for _, entry := range required {
 		var key string
 		if json.Unmarshal(entry, &key) != nil {
