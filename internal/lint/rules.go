@@ -37,9 +37,9 @@ var validName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 // remaining fields stay raw so a wrongly typed keyword is reported by the
 // rule that owns it instead of failing the whole decode.
 type objectSchema struct {
-	Type       json.RawMessage            `json:"type"`
-	Properties map[string]json.RawMessage `json:"properties"`
-	Required   []string                   `json:"required"`
+	Type       json.RawMessage `json:"type"`
+	Properties json.RawMessage `json:"properties"`
+	Required   json.RawMessage `json:"required"`
 }
 
 // Check runs every rule over tools and returns the findings sorted by tool
@@ -164,11 +164,21 @@ func checkSchema(tool Tool) []Finding {
 		findings = append(findings, errorFinding("schema-root-type", tool.Name,
 			fmt.Sprintf(`root type must be "object", got %s`, got)))
 	}
-	for _, key := range schema.Required {
-		if _, ok := schema.Properties[key]; !ok {
+	// A wrongly typed properties or required keyword is not this tool's root
+	// type problem, so it is read as absent rather than failing the decode.
+	var properties map[string]json.RawMessage
+	_ = json.Unmarshal(schema.Properties, &properties)
+	var required []json.RawMessage
+	_ = json.Unmarshal(schema.Required, &required)
+	for _, entry := range required {
+		var key string
+		if json.Unmarshal(entry, &key) != nil {
+			continue
+		}
+		if _, ok := properties[key]; !ok {
 			findings = append(findings, errorFinding("required-unknown", tool.Name,
 				fmt.Sprintf("required key %q is not in properties", key)))
 		}
 	}
-	return append(findings, checkProperties(tool.Name, schema.Properties)...)
+	return append(findings, checkProperties(tool.Name, properties)...)
 }
