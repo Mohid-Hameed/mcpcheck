@@ -77,10 +77,11 @@ func warningFinding(rule, tool, message string) Finding {
 }
 
 // propertySchema holds the keywords of a top-level property that the warning
-// rules read.
+// rules read. Description stays raw so a non-string value does not discard
+// the type and maxItems of the same property.
 type propertySchema struct {
 	Type        json.RawMessage `json:"type"`
-	Description string          `json:"description"`
+	Description json.RawMessage `json:"description"`
 	MaxItems    json.RawMessage `json:"maxItems"`
 }
 
@@ -101,6 +102,11 @@ func isArrayType(raw json.RawMessage) bool {
 	return false
 }
 
+func hasDescription(raw json.RawMessage) bool {
+	var text string
+	return json.Unmarshal(raw, &text) == nil && strings.TrimSpace(text) != ""
+}
+
 func checkProperties(tool string, properties map[string]json.RawMessage) []Finding {
 	// Map order is random; sorted keys keep the report stable between runs.
 	names := make([]string, 0, len(properties))
@@ -117,7 +123,7 @@ func checkProperties(tool string, properties map[string]json.RawMessage) []Findi
 		if err := json.Unmarshal(properties[name], &prop); err != nil {
 			prop = propertySchema{}
 		}
-		if strings.TrimSpace(prop.Description) == "" {
+		if !hasDescription(prop.Description) {
 			findings = append(findings, warningFinding("description-missing", tool,
 				fmt.Sprintf("property %q has no description", name)))
 		}
