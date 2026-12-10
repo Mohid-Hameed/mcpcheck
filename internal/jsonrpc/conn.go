@@ -17,8 +17,10 @@ import (
 var ErrClosed = errors.New("jsonrpc: connection closed")
 
 // maxRecordedLine caps how much of each skipped line is kept, so a server that
-// dumps large non-JSON output cannot grow the record without bound.
-const maxRecordedLine = 256
+// dumps large non-JSON output cannot grow the record without bound. It is
+// 80 characters (the longest excerpt reports show) at up to 4 bytes each, so
+// multi-byte text still yields a full excerpt.
+const maxRecordedLine = 80 * 4
 
 // RPCError is the error object of a JSON-RPC error response.
 type RPCError struct {
