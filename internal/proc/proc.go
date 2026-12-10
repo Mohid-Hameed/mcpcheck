@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -38,8 +39,21 @@ type Process struct {
 // Start launches name with args. The child is killed when ctx is cancelled or
 // Close is called.
 func Start(ctx context.Context, name string, args ...string) (*Process, error) {
+	return StartWithEnv(ctx, nil, name, args...)
+}
+
+// StartWithEnv is Start with extra environment variables merged over the
+// current environment; an extra entry replaces a variable of the same name.
+func StartWithEnv(ctx context.Context, extraEnv map[string]string, name string, args ...string) (*Process, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	cmd := exec.CommandContext(ctx, name, args...)
+	if len(extraEnv) > 0 {
+		// exec keeps the last value when a name appears twice.
+		cmd.Env = os.Environ()
+		for key, value := range extraEnv {
+			cmd.Env = append(cmd.Env, key+"="+value)
+		}
+	}
 	cmd.WaitDelay = killGrace
 	tail := &tailBuffer{max: StderrLines}
 	cmd.Stderr = tail

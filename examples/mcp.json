@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "fake-good": {
+      "command": "go",
+      "args": ["run", "./cmd/fakemcp", "-mode", "good"]
+    },
+    "fake-warn": {
+      "command": "go",
+      "args": ["run", "./cmd/fakemcp", "-mode", "warn"]
+    }
+  }
+}

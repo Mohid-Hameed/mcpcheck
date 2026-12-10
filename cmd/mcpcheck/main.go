@@ -27,6 +27,9 @@ commands:
   lint [--format text|json] <file>
              lint a saved tools/list JSON file without starting a server
              (exit 0 clean, 1 lint errors, 2 file could not be read)
+  config [--timeout 10s] [--format text|json] [--only name] <file>
+             check every stdio server in an mcpServers file, one after another
+             (exit code is the highest code of any server)
   version    print the mcpcheck version
 `
 
@@ -47,6 +50,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runServer(args[1:], stdout, stderr)
 	case "lint":
 		return lintFile(args[1:], stdout, stderr)
+	case "config":
+		return checkConfig(args[1:], stdout, stderr, startAndCheck)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
